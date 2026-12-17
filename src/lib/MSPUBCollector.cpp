@@ -495,6 +495,14 @@ void MSPUBCollector::setNextPage(unsigned pageSeqNum)
   m_pageSeqNumsOrdered.push_back(pageSeqNum);
 }
 
+void MSPUBCollector::setPageNumbersUnknownFrom(const boost::optional<unsigned> &pageSeqNum)
+{
+  if (pageSeqNum)
+    m_pagesWithUnknownNumbering.insert(pageSeqNum.get());
+  else
+    m_pageNumbersUnknown = true;
+}
+
 MSPUBCollector::MSPUBCollector(librevenge::RVNGDrawingInterface *painter) :
   m_painter(painter), m_contentChunkReferences(), m_width(0), m_height(0),
   m_widthSet(false), m_heightSet(false),
@@ -512,6 +520,7 @@ MSPUBCollector::MSPUBCollector(librevenge::RVNGDrawingInterface *painter) :
   m_masterPagesByPageSeqNum(),
   m_tableCellTextEndsByTextId(), m_stringOffsetsByTextId(),
   m_calculationValuesSeen(), m_pageSeqNumsOrdered(),
+  m_pagesWithUnknownNumbering(), m_pageNumbersUnknown(false), m_currentPageNumber(),
   m_encodingHeuristic(false), m_allText(),
   m_calculatedEncoding(),
   m_metaData()
@@ -1188,7 +1197,7 @@ std::function<void(void)> MSPUBCollector::paintShape(const ShapeInfo &info, cons
                 {
                   librevenge::RVNGPropertyList charProps = getCharStyleProps(text[para].spans[i_spans].style, text[para].style.m_defaultCharStyleIndex);
                   m_painter->openSpan(charProps);
-                  separateSpacesAndInsertText(m_painter, paraTexts[para][i_spans]);
+                  insertSpanText(text[para].spans[i_spans].style, paraTexts[para][i_spans]);
                   m_painter->closeSpan();
                 }
 
@@ -1252,7 +1261,7 @@ std::function<void(void)> MSPUBCollector::paintShape(const ShapeInfo &info, cons
                            getCalculatedEncoding());
           librevenge::RVNGPropertyList charProps = getCharStyleProps(line.spans[i_spans].style, line.style.m_defaultCharStyleIndex);
           m_painter->openSpan(charProps);
-          separateSpacesAndInsertText(m_painter, textString);
+          insertSpanText(line.spans[i_spans].style, textString);
           m_painter->closeSpan();
         }
         m_painter->closeParagraph();
@@ -1789,7 +1798,59 @@ boost::optional<unsigned> MSPUBCollector::getMasterPageSeqNum(unsigned pageSeqNu
   return toReturn;
 }
 
-void MSPUBCollector::writePage(unsigned pageSeqNum) const
+/// Pages of the document in order. The list ends with four more that Publisher keeps for itself
+/// (objects on the scratch area, for example); they are never shown or printed.
+std::vector<unsigned> MSPUBCollector::getBodyPages() const
+{
+  std::vector<unsigned> pages;
+  for (unsigned int i : m_pageSeqNumsOrdered)
+  {
+    if (!pageIsMaster(i))
+      pages.push_back(i);
+  }
+  if (pages.size() > 4)
+    pages.resize(pages.size() - 4);
+  return pages;
+}
+
+void MSPUBCollector::insertSpanText(const CharacterStyle &style, const librevenge::RVNGString &text) const
+{
+  if (!style.fieldType)
+  {
+    separateSpacesAndInsertText(m_painter, text);
+    return;
+  }
+  // Every character is a placeholder. Without librevenge:field-content the value is not known.
+  librevenge::RVNGString::Iter i(text);
+  for (i.rewind(); i.next();)
+  {
+    librevenge::RVNGPropertyList props;
+    switch (style.fieldType.get())
+    {
+    case FIELD_PAGE_NUMBER:
+      props.insert("librevenge:field-type", "text:page-number");
+      if (m_currentPageNumber)
+      {
+        librevenge::RVNGString number;
+        number.sprintf("%u", m_currentPageNumber.get());
+        props.insert("librevenge:field-content", number);
+      }
+      break;
+    case FIELD_DATE:
+      props.insert("librevenge:field-type", "text:date");
+      break;
+    case FIELD_TIME:
+      props.insert("librevenge:field-type", "text:time");
+      break;
+    default:
+      props.insert("librevenge:field-type", "text:placeholder");
+      break;
+    }
+    m_painter->insertField(props);
+  }
+}
+
+void MSPUBCollector::writePage(unsigned pageSeqNum, bool evenIfEmpty) const
 {
   const PageInfo &pageInfo = m_pagesBySeqNum.find(pageSeqNum)->second;
   librevenge::RVNGPropertyList pageProps;
@@ -1802,7 +1863,7 @@ void MSPUBCollector::writePage(unsigned pageSeqNum) const
     pageProps.insert("svg:height", m_height);
   }
   const auto &shapeGroupsOrdered = pageInfo.m_shapeGroupsOrdered;
-  if (!shapeGroupsOrdered.empty())
+  if (evenIfEmpty || !shapeGroupsOrdered.empty())
   {
     m_painter->startPage(pageProps);
     boost::optional<unsigned> masterSeqNum = getMasterPageSeqNum(pageSeqNum);
@@ -1886,15 +1947,19 @@ bool MSPUBCollector::go()
   }
   else
   {
-    for (unsigned int i : m_pageSeqNumsOrdered)
+    const std::vector<unsigned> pages = getBodyPages();
+    bool numbered = !m_pageNumbersUnknown;
+    for (std::size_t i = 0; i != pages.size(); ++i)
     {
-      std::map<unsigned, PageInfo>::const_iterator iter =
-        m_pagesBySeqNum.find(i);
-      if (iter != m_pagesBySeqNum.end() && !pageIsMaster(iter->first))
-      {
-        writePage(iter->first);
-      }
+      if (m_pagesWithUnknownNumbering.find(pages[i]) != m_pagesWithUnknownNumbering.end())
+        numbered = false;
+      m_currentPageNumber = boost::none;
+      if (numbered)
+        m_currentPageNumber = unsigned(i + 1);
+      if (m_pagesBySeqNum.find(pages[i]) != m_pagesBySeqNum.end())
+        writePage(pages[i], true);
     }
+    m_currentPageNumber = boost::none;
   }
   m_painter->endDocument();
   return true;

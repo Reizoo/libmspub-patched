@@ -109,6 +109,14 @@ struct QuillChunkReference
   std::string name2;
 };
 
+// Field types as in other files with Quill text (compare libwps).
+enum FieldType
+{
+  FIELD_PAGE_NUMBER = -1,
+  FIELD_DATE = -4,
+  FIELD_TIME = -5
+};
+
 struct CharacterStyle
 {
   CharacterStyle() :
@@ -122,6 +130,7 @@ struct CharacterStyle
     , engrave(false)
     , textScale()
     , lcid()
+    , fieldType()
   {
   }
   boost::optional<Underline> underline;
@@ -139,6 +148,8 @@ struct CharacterStyle
   bool engrave;
   boost::optional<double> textScale;
   boost::optional<unsigned> lcid;
+  // Set for the placeholder character of a field, see FieldType.
+  boost::optional<int> fieldType;
 };
 
 enum LineSpacingType

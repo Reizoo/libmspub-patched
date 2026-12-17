@@ -592,6 +592,12 @@ bool MSPUBParser::parseDocumentChunk(librevenge::RVNGInputStream *input, const C
         }
       }
     }
+    else if (info.id == DOCUMENT_NUMBERING)
+    {
+      // 1 in every known file. Anything else may mean that the numbering starts later.
+      if (info.data != 1)
+        m_collector->setPageNumbersUnknownFrom(boost::none);
+    }
     else
     {
       skipBlock(input, info);
@@ -765,6 +771,29 @@ bool MSPUBParser::parsePageChunk(librevenge::RVNGInputStream *input, const Conte
     }
     else
     {
+      // Where a page starts a new numbering is not known. Page records in all known files only have
+      // the blocks below; others may be about the numbering, so better no number than a wrong one.
+      switch (info.id)
+      {
+      case 0x1: // number of shapes
+      case 0x3:
+      case 0x4: // layout guides
+      case 0x5:
+      case 0x6:
+      case 0x8:
+      case 0x9:
+      case 0xb:
+      case 0xf: // master page description
+      case 0x11:
+        break;
+      case 0x10:
+        if (info.data <= 5)
+          break;
+        // fall through
+      default:
+        m_collector->setPageNumbersUnknownFrom(chunk.seqNum);
+        break;
+      }
       skipBlock(input, info);
     }
   }
@@ -1488,6 +1517,8 @@ CharacterStyle MSPUBParser::getCharacterStyle(librevenge::RVNGInputStream *input
 
   bool seenBold1 = false, seenBold2 = false, seenItalic1 = false, seenItalic2 = false;
   int textSize1 = -1, /* textSize2 = -1,*/ colorIndex = -1;
+  bool isField = false;
+  int fieldType = 0;
   boost::optional<unsigned> fontIndex;
   unsigned offset = input->tell();
   unsigned len = readU32(input);
@@ -1496,6 +1527,13 @@ CharacterStyle MSPUBParser::getCharacterStyle(librevenge::RVNGInputStream *input
     MSPUBBlockInfo info = parseBlock(input, true);
     switch (info.id)
     {
+    case SPECIAL_CHARACTER_ID:
+      // The low byte says what the character stands for; 5 is a field. The text only has a "#" there.
+      isField = info.type == 0x12 && (info.data & 0xff) == 5;
+      break;
+    case FIELD_TYPE_ID:
+      fieldType = int(info.data);
+      break;
     case BOLD_1_ID:
       seenBold1 = true;
       break;
@@ -1573,6 +1611,8 @@ CharacterStyle MSPUBParser::getCharacterStyle(librevenge::RVNGInputStream *input
   style.textSizeInPt = dTextSize;
   style.colorIndex = getColorIndexByQuillEntry(colorIndex);
   style.fontIndex = fontIndex;
+  if (isField)
+    style.fieldType = fieldType;
 
   return style;
 }

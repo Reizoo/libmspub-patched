@@ -66,6 +66,8 @@ public:
   void setShapePage(unsigned seqNum, unsigned pageSeqNum);
 
   void setNextPage(unsigned seqNum);
+  /// Leave page numbers out from this page on, or everywhere.
+  void setPageNumbersUnknownFrom(const boost::optional<unsigned> &pageSeqNum);
 
   void setShapeType(unsigned seqNum, unsigned type);
   void setShapeCropType(unsigned seqNum, unsigned cropType);
@@ -169,6 +171,9 @@ private:
   std::map<unsigned, unsigned> m_stringOffsetsByTextId;
   mutable std::vector<bool> m_calculationValuesSeen;
   std::vector<unsigned> m_pageSeqNumsOrdered;
+  std::set<unsigned> m_pagesWithUnknownNumbering;
+  bool m_pageNumbersUnknown;
+  mutable boost::optional<unsigned> m_currentPageNumber;
   bool m_encodingHeuristic;
   std::vector<unsigned char> m_allText;
   mutable boost::optional<const char *> m_calculatedEncoding;
@@ -182,7 +187,9 @@ private:
   void setupShapeStructures(ShapeGroupElement &elt);
   void addBlackToPaletteIfNecessary();
   void assignShapesToPages();
-  void writePage(unsigned pageSeqNum) const;
+  std::vector<unsigned> getBodyPages() const;
+  void writePage(unsigned pageSeqNum, bool evenIfEmpty = false) const;
+  void insertSpanText(const CharacterStyle &style, const librevenge::RVNGString &text) const;
   void writePageShapes(unsigned pageSeqNum) const;
   void writePageBackground(unsigned pageSeqNum) const;
   void writeImage(double x, double y, double height, double width,
